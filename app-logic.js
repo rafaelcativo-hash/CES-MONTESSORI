@@ -26,13 +26,43 @@ function escapeHTML(texto) {
 // tildes y la "ñ" como letra propia, sin distinguir mayúsculas).
 // - Si la tabla tiene columnas separadas (apellidos / primer_apellido
 //   / segundo_apellido / nombres) se usan en ese orden.
-// - Si solo existe "nombre", se ordena por ese texto tal como está
-//   capturado en Matrícula ("Apellidos y Nombres").
+// - Si solo existe "nombre" (nombre completo en un solo campo), se
+//   separan los dos últimos apellidos y se ordena por ellos y luego
+//   por los nombres (ver FORMATO_NOMBRE_ESTUDIANTE).
 // La base de datos (Supabase) ordena por bytes y deja mal "Ñ" y las
 // tildes, por eso el orden SIEMPRE se aplica aquí en el navegador.
 // ============================================================
 const ORDEN_NIVELES_REGISTRO = ['Primero', 'Segundo', 'Tercero', 'Cuarto', 'Quinto', 'Sexto'];
 const _collatorEstudiantes = new Intl.Collator('es', { sensitivity: 'base', ignorePunctuation: true, numeric: true });
+
+// Cómo está escrito el campo "nombre" en Matrícula:
+//  'nombres_primero'   → "Ana María Pérez Rojas"  (se ordena por "Pérez Rojas Ana María")
+//  'apellidos_primero' → "Pérez Rojas Ana María"  (se ordena tal cual)
+const FORMATO_NOMBRE_ESTUDIANTE = 'nombres_primero';
+
+// Partículas que forman parte de un apellido compuesto ("de la O", "del Valle").
+const PARTICULAS_APELLIDO = ['de', 'del', 'la', 'las', 'los', 'y', 'san', 'santa', 'van', 'von', 'da', 'di', 'do', 'dos'];
+
+// "Ana María Pérez de la Rosa" → { apellidos: "Pérez de la Rosa", nombres: "Ana María" }
+// Toma los DOS últimos apellidos (con sus partículas). Con solo 2 palabras,
+// la última es el apellido.
+function separarNombreCompleto(texto) {
+    const palabras = String(texto || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+    if (palabras.length <= 1) return { apellidos: palabras.join(' '), nombres: '' };
+    const esParticula = (w) => PARTICULAS_APELLIDO.includes(w.toLowerCase());
+    let fin = palabras.length;
+    const tomarApellido = () => {
+        let i = fin - 1;
+        while (i - 1 >= 1 && esParticula(palabras[i - 1])) i--;
+        const ap = palabras.slice(i, fin).join(' ');
+        fin = i;
+        return ap;
+    };
+    const ap2 = tomarApellido();
+    // Solo se toma un segundo apellido si queda al menos un nombre antes.
+    const ap1 = fin >= 2 ? tomarApellido() : '';
+    return { apellidos: [ap1, ap2].filter(Boolean).join(' '), nombres: palabras.slice(0, fin).join(' ') };
+}
 
 function claveOrdenEstudiante(est) {
     if (!est) return '';
@@ -40,7 +70,10 @@ function claveOrdenEstudiante(est) {
     const apellidos = limpio(est.apellidos) || [limpio(est.primer_apellido), limpio(est.segundo_apellido)].filter(Boolean).join(' ');
     const nombres = limpio(est.nombres);
     if (apellidos) return (apellidos + ' ' + nombres).trim();
-    return limpio(est.nombre !== undefined ? est.nombre : est.nombre_estudiante);
+    const completo = limpio(est.nombre !== undefined && est.nombre !== null ? est.nombre : est.nombre_estudiante);
+    if (FORMATO_NOMBRE_ESTUDIANTE === 'apellidos_primero') return completo;
+    const partes = separarNombreCompleto(completo);
+    return (partes.apellidos + ' ' + partes.nombres).trim();
 }
 
 function compararEstudiantesAlfabetico(a, b) {
