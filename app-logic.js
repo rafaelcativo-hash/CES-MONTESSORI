@@ -32,6 +32,22 @@ function escapeHTML(texto) {
 // La base de datos (Supabase) ordena por bytes y deja mal "Ñ" y las
 // tildes, por eso el orden SIEMPRE se aplica aquí en el navegador.
 // ============================================================
+// ---- MARCA DE VERSIÓN: permite comprobar que el navegador cargó ESTE archivo ----
+const VERSION_APP_LOGIC = '2026-12-02 orden A-Z por apellidos + guardado parcial';
+console.log('%c[app-logic] versión ' + VERSION_APP_LOGIC, 'color:#166534;font-weight:bold');
+(function mostrarMarcaVersion() {
+    const pintar = () => {
+        if (document.getElementById('marca-version-app-logic')) return;
+        const d = document.createElement('div');
+        d.id = 'marca-version-app-logic';
+        d.textContent = 'Versión: ' + VERSION_APP_LOGIC;
+        d.style.cssText = 'position:fixed;bottom:6px;left:6px;z-index:99999;background:#166534;color:#fff;font:11px sans-serif;padding:3px 8px;border-radius:4px;opacity:.85;pointer-events:none;';
+        document.body.appendChild(d);
+        setTimeout(() => d.remove(), 15000);
+    };
+    if (document.body) pintar(); else document.addEventListener('DOMContentLoaded', pintar);
+})();
+
 const ORDEN_NIVELES_REGISTRO = ['Primero', 'Segundo', 'Tercero', 'Cuarto', 'Quinto', 'Sexto'];
 const _collatorEstudiantes = new Intl.Collator('es', { sensitivity: 'base', ignorePunctuation: true, numeric: true });
 
