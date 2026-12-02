@@ -33,7 +33,7 @@ function escapeHTML(texto) {
 // tildes, por eso el orden SIEMPRE se aplica aquí en el navegador.
 // ============================================================
 // ---- MARCA DE VERSIÓN: permite comprobar que el navegador cargó ESTE archivo ----
-const VERSION_APP_LOGIC = '2026-12-02 orden A-Z por apellidos + guardado parcial';
+const VERSION_APP_LOGIC = '2026-12-02b apellidos primero + orden A-Z + guardado parcial';
 console.log('%c[app-logic] versión ' + VERSION_APP_LOGIC, 'color:#166534;font-weight:bold');
 (function mostrarMarcaVersion() {
     const pintar = () => {
@@ -90,6 +90,17 @@ function claveOrdenEstudiante(est) {
     if (FORMATO_NOMBRE_ESTUDIANTE === 'apellidos_primero') return completo;
     const partes = separarNombreCompleto(completo);
     return (partes.apellidos + ' ' + partes.nombres).trim();
+}
+
+// Nombre para MOSTRAR en listas, tablas, selectores y exportaciones:
+// "Apellido1 Apellido2 Nombre(s)". Solo cambia cómo se ve; el dato
+// guardado en Matrícula no se toca. Nunca se pierde ninguna palabra:
+// solo se reordenan. Si no se puede separar (una sola palabra) se
+// muestra tal cual.
+function nombreParaMostrar(est) {
+    if (!est) return '';
+    const clave = claveOrdenEstudiante(est);
+    return clave || String(est.nombre || est.nombre_estudiante || '');
 }
 
 function compararEstudiantesAlfabetico(a, b) {
@@ -1226,7 +1237,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             data.forEach(est => {
                 const opt = document.createElement('option');
                 opt.value = est.cedula;
-                opt.textContent = `${est.nombre} (Cédula: ${est.cedula} - Nivel: ${est.nivel})${est.activo === false ? ' [OCULTO]' : ''}`;
+                opt.textContent = `${nombreParaMostrar(est)} (Cédula: ${est.cedula} - Nivel: ${est.nivel})${est.activo === false ? ' [OCULTO]' : ''}`;
                 selectEdit.appendChild(opt);
             });
         }
@@ -1251,7 +1262,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                     data.forEach(est => {
                         const opt = document.createElement('option');
                         opt.value = est.cedula;
-                        opt.textContent = `${est.nombre} (Cédula: ${est.cedula} - Nivel: ${est.nivel})${est.activo === false ? ' [OCULTO]' : ''}`;
+                        opt.textContent = `${nombreParaMostrar(est)} (Cédula: ${est.cedula} - Nivel: ${est.nivel})${est.activo === false ? ' [OCULTO]' : ''}`;
                         selectEdit.appendChild(opt);
                     });
                 }
@@ -1297,7 +1308,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 html += `
                     <tr>
                         <td>${escapeHTML(est.cedula)}</td>
-                        <td style="text-align: left;"><b>${escapeHTML(est.nombre)}</b></td>
+                        <td style="text-align: left;"><b>${escapeHTML(nombreParaMostrar(est))}</b></td>
                         <td><button type="button" class="warning-btn" style="padding: 4px 10px; font-size: 11px;" onclick="abrirEdicionMiMatricula('${escapeHTML(est.cedula)}')">Editar Datos</button></td>
                     </tr>
                 `;
@@ -1420,7 +1431,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 html += `
                     <tr>
                         <td>${escapeHTML(est.cedula)}</td>
-                        <td style="text-align: left;"><b>${escapeHTML(est.nombre)}</b></td>
+                        <td style="text-align: left;"><b>${escapeHTML(nombreParaMostrar(est))}</b></td>
                         <td>${escapeHTML(est.nivel)}</td>
                         <td><span style="padding: 3px 8px; border-radius: 4px; font-size: 11px; background: ${estaOculto ? '#fef3c7; color: #92400e;' : '#dcfce7; color: #166534;'}">${estaOculto ? 'OCULTO' : 'ACTIVO'}</span></td>
                         <td style="white-space: nowrap;">
@@ -1842,7 +1853,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             data.forEach(est => {
                 const fila = [
                     csvCelda(est.cedula),
-                    csvCelda(est.nombre),
+                    csvCelda(nombreParaMostrar(est)),
                     csvCelda(est.nivel),
                     csvCelda(est.activo === false ? 'Oculto' : 'Activo'),
                     csvCelda(est.fecha_nacimiento),
@@ -2563,7 +2574,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
                 html += `
                     <tr>
-                        <td style="${celdaBase} text-align: left; white-space: normal; min-width: 150px; max-width: 220px;"><b>${escapeHTML(est.nombre)}</b><br><small>Inst. Princ: ${escapeHTML(est.instrumento_principal) || 'N/A'} | Inst. 2do: ${escapeHTML(est.instrumento_segundo) || 'Ninguno'}</small></td>
+                        <td style="${celdaBase} text-align: left; white-space: normal; min-width: 150px; max-width: 220px;"><b>${escapeHTML(nombreParaMostrar(est))}</b><br><small>Inst. Princ: ${escapeHTML(est.instrumento_principal) || 'N/A'} | Inst. 2do: ${escapeHTML(est.instrumento_segundo) || 'Ninguno'}</small></td>
                 `;
 
                 rubros.forEach(r => {
@@ -3196,7 +3207,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
             estudiantes.forEach(est => {
                 const notasEst = notasPorEstudiante.get(String(est.cedula)) || [];
-                html += `<tr><td><b>${escapeHTML(est.nombre)}</b></td><td>${escapeHTML(est.cedula)}</td><td><small>Acad: ${escapeHTML(est.docente_academico) || 'N/A'}<br>Solfeo: ${escapeHTML(est.docente_solfeo) || 'N/A'}<br>Percusión: ${escapeHTML(est.docente_percursion) || 'N/A'}<br>Inst: ${escapeHTML(est.instrumento_principal) || 'N/A'}</small></td>`;
+                html += `<tr><td><b>${escapeHTML(nombreParaMostrar(est))}</b></td><td>${escapeHTML(est.cedula)}</td><td><small>Acad: ${escapeHTML(est.docente_academico) || 'N/A'}<br>Solfeo: ${escapeHTML(est.docente_solfeo) || 'N/A'}<br>Percusión: ${escapeHTML(est.docente_percursion) || 'N/A'}<br>Inst: ${escapeHTML(est.instrumento_principal) || 'N/A'}</small></td>`;
 
                 listaMaterias.forEach(mat => {
                     const r1 = resolverNota(notasEst, mat, 'Primer Periodo', anio);
@@ -3234,7 +3245,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             data.forEach(est => {
                 const opt = document.createElement('option');
                 opt.value = est.cedula;
-                opt.textContent = `${est.nombre} (Cédula: ${est.cedula})`;
+                opt.textContent = `${nombreParaMostrar(est)} (Cédula: ${est.cedula})`;
                 opt.dataset.estudiante = JSON.stringify(est);
                 selectEstudiantes.appendChild(opt);
             });
@@ -3650,7 +3661,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 const materias = materiasUnicasConNota(notasEst, est);
 
                 if (materias.length === 0) {
-                    html += `<tr><td>${escapeHTML(est.cedula)}</td><td><b>${escapeHTML(est.nombre)}</b><br><small>Acad: ${escapeHTML(est.docente_academico)}</small></td><td>${escapeHTML(est.nivel)}</td><td colspan="5" style="color: #94a3b8; text-align: center;">Sin notas registradas todavía</td></tr>`;
+                    html += `<tr><td>${escapeHTML(est.cedula)}</td><td><b>${escapeHTML(nombreParaMostrar(est))}</b><br><small>Acad: ${escapeHTML(est.docente_academico)}</small></td><td>${escapeHTML(est.nivel)}</td><td colspan="5" style="color: #94a3b8; text-align: center;">Sin notas registradas todavía</td></tr>`;
                 } else {
                     materias.forEach((mat, idx) => {
                         const resP1 = resolverNota(notasEst, mat, 'Primer Periodo', anioLectivoActivo);
@@ -3673,7 +3684,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
                         html += `
                             <tr>
-                                ${idx === 0 ? `<td rowspan="${materias.length}">${escapeHTML(est.cedula)}</td><td rowspan="${materias.length}"><b>${escapeHTML(est.nombre)}</b><br><small>Acad: ${escapeHTML(est.docente_academico) || 'N/A'}<br>Solfeo: ${escapeHTML(est.docente_solfeo) || 'N/A'}<br>Percusión: ${escapeHTML(est.docente_percursion) || 'N/A'}<br>Inst. Princ: ${escapeHTML(est.instrumento_principal) || 'N/A'}</small></td><td rowspan="${materias.length}">${escapeHTML(est.nivel)}</td>` : ''}
+                                ${idx === 0 ? `<td rowspan="${materias.length}">${escapeHTML(est.cedula)}</td><td rowspan="${materias.length}"><b>${escapeHTML(nombreParaMostrar(est))}</b><br><small>Acad: ${escapeHTML(est.docente_academico) || 'N/A'}<br>Solfeo: ${escapeHTML(est.docente_solfeo) || 'N/A'}<br>Percusión: ${escapeHTML(est.docente_percursion) || 'N/A'}<br>Inst. Princ: ${escapeHTML(est.instrumento_principal) || 'N/A'}</small></td><td rowspan="${materias.length}">${escapeHTML(est.nivel)}</td>` : ''}
                                 <td>${escapeHTML(nombreLimpioMateria(mat))}</td>
                                 <td>${p1Val !== null ? p1Val : '-'}</td>
                                 <td>${p2Val !== null ? p2Val : '-'}</td>
@@ -3848,7 +3859,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                     <tbody>
             `;
             data.forEach(r => {
-                html += `<tr><td>${escapeHTML(r.cedula_estudiante)}</td><td style="text-align:left;">${escapeHTML(r.nombre_estudiante)}</td><td>${escapeHTML(r.nivel_origen)}</td><td>${escapeHTML(r.nivel_destino)}</td><td>${escapeHTML(r.estado)}</td></tr>`;
+                html += `<tr><td>${escapeHTML(r.cedula_estudiante)}</td><td style="text-align:left;">${escapeHTML(nombreParaMostrar(r))}</td><td>${escapeHTML(r.nivel_origen)}</td><td>${escapeHTML(r.nivel_destino)}</td><td>${escapeHTML(r.estado)}</td></tr>`;
             });
             html += '</tbody></table><button type="button" class="action-btn" style="margin-top:10px;" onclick="imprimirConNombre(\'Historial_Promocion_' + anioConsulta + '\')">Imprimir esta lista</button>';
             contenedor.innerHTML = html;
@@ -3899,7 +3910,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             data.forEach(est => {
                 html += `
                     <tr>
-                        <td style="text-align: left;"><b>${escapeHTML(est.nombre)}</b></td>
+                        <td style="text-align: left;"><b>${escapeHTML(nombreParaMostrar(est))}</b></td>
                         <td>${escapeHTML(est.cedula)}</td>
                         <td style="text-align: left;">${escapeHTML(est.encargado1_nombre) || 'N/A'}</td>
                         <td>${escapeHTML(est.encargado1_cel) || 'N/A'}</td>
@@ -3961,7 +3972,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                     <tr>
                         <td>${index + 1}</td>
                         <td style="text-align: center;">${escapeHTML(est.cedula)}</td>
-                        <td style="text-align: left;"><b>${escapeHTML(est.nombre)}</b></td>
+                        <td style="text-align: left;"><b>${escapeHTML(nombreParaMostrar(est))}</b></td>
                         ${seleccion.includes('Ciclo') ? `<td>${escapeHTML(est.nivel)}</td>` : ''}
                     </tr>
                 `;
@@ -4029,7 +4040,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 const fila = [
                     index + 1,
                     csvCelda(est.cedula),
-                    csvCelda(est.nombre),
+                    csvCelda(nombreParaMostrar(est)),
                     csvCelda(est.nivel)
                 ].join(',');
                 csvContent += fila + '\n';
@@ -4100,7 +4111,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             data.forEach(est => {
                 filas += `
                     <tr>
-                        <td style="text-align: left;"><b>${escapeHTML(est.nombre)}</b></td>
+                        <td style="text-align: left;"><b>${escapeHTML(nombreParaMostrar(est))}</b></td>
                         <td>${escapeHTML(est.nivel)}</td>
                         <td><input type="checkbox" style="width: 18px; height: 18px; cursor: pointer;" ${est.matricula_pagada ? 'checked' : ''} onchange="guardarEstadoPagoAnual(this, '${escapeHTML(est.cedula)}', 'matricula_pagada')"></td>
                         <td><input type="checkbox" style="width: 18px; height: 18px; cursor: pointer;" ${est.materiales_sem1_pagado ? 'checked' : ''} onchange="guardarEstadoPagoAnual(this, '${escapeHTML(est.cedula)}', 'materiales_sem1_pagado')"></td>
@@ -4174,7 +4185,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
             let filas = '';
             estudiantes.forEach(est => {
-                filas += `<tr><td style="text-align: left;"><b>${escapeHTML(est.nombre)}</b></td><td>${escapeHTML(est.nivel)}</td>`;
+                filas += `<tr><td style="text-align: left;"><b>${escapeHTML(nombreParaMostrar(est))}</b></td><td>${escapeHTML(est.nivel)}</td>`;
                 MESES_FINANCIERO.forEach(m => {
                     const periodoMes = `${anio}-${m.num}`;
                     const registro = pagos ? pagos.find(p => p.cedula_estudiante === est.cedula && p.periodo_mes === periodoMes) : null;
@@ -4265,7 +4276,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             `;
 
             const filasMorosos = morosos.length > 0
-                ? morosos.map(e => `<tr><td style="text-align: left;">${escapeHTML(e.nombre)}</td><td>${escapeHTML(e.nivel)}</td></tr>`).join('')
+                ? morosos.map(e => `<tr><td style="text-align: left;">${escapeHTML(nombreParaMostrar(e))}</td><td>${escapeHTML(e.nivel)}</td></tr>`).join('')
                 : `<tr><td colspan="2" style="color: #166534;">¡Todos al día este mes!</td></tr>`;
 
             contenedor.innerHTML = `
@@ -4306,7 +4317,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             data.forEach(est => {
                 const opt = document.createElement('option');
                 opt.value = est.cedula;
-                opt.textContent = `${est.nombre} (Cédula: ${est.cedula})`;
+                opt.textContent = `${nombreParaMostrar(est)} (Cédula: ${est.cedula})`;
                 opt.dataset.estudiante = JSON.stringify(est);
                 selectEstudiantes.appendChild(opt);
             });
@@ -4964,7 +4975,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
                     filasHtml += `
                         <tr${alertas.length ? ' style="background: #fffdf5;"' : ''}>
-                            <td style="text-align: left; white-space: normal; min-width: 150px;"><b>${escapeHTML(est.nombre)}</b><br><small>${escapeHTML(est.nivel)}</small></td>
+                            <td style="text-align: left; white-space: normal; min-width: 150px;"><b>${escapeHTML(nombreParaMostrar(est))}</b><br><small>${escapeHTML(est.nivel)}</small></td>
                             <td style="white-space: normal;">${escapeHTML(nombre)}</td>
                             <td style="white-space: normal; min-width: 120px;">${docente ? escapeHTML(docente) : '<span style="color: #b45309;">⚠ Sin docente</span>'}</td>
                             <td style="text-align: left; white-space: normal; min-width: 230px;">${c1.html}</td>
