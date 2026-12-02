@@ -21,6 +21,46 @@ function escapeHTML(texto) {
 }
 
 // ============================================================
+// ORDEN ALFABÉTICO DE ESTUDIANTES (todo el registro, I y II Ciclo).
+// Orden: primero APELLIDOS y luego NOMBRES, en español (respeta
+// tildes y la "ñ" como letra propia, sin distinguir mayúsculas).
+// - Si la tabla tiene columnas separadas (apellidos / primer_apellido
+//   / segundo_apellido / nombres) se usan en ese orden.
+// - Si solo existe "nombre", se ordena por ese texto tal como está
+//   capturado en Matrícula ("Apellidos y Nombres").
+// La base de datos (Supabase) ordena por bytes y deja mal "Ñ" y las
+// tildes, por eso el orden SIEMPRE se aplica aquí en el navegador.
+// ============================================================
+const ORDEN_NIVELES_REGISTRO = ['Primero', 'Segundo', 'Tercero', 'Cuarto', 'Quinto', 'Sexto'];
+const _collatorEstudiantes = new Intl.Collator('es', { sensitivity: 'base', ignorePunctuation: true, numeric: true });
+
+function claveOrdenEstudiante(est) {
+    if (!est) return '';
+    const limpio = (v) => (v === null || v === undefined) ? '' : String(v).replace(/\s+/g, ' ').trim();
+    const apellidos = limpio(est.apellidos) || [limpio(est.primer_apellido), limpio(est.segundo_apellido)].filter(Boolean).join(' ');
+    const nombres = limpio(est.nombres);
+    if (apellidos) return (apellidos + ' ' + nombres).trim();
+    return limpio(est.nombre !== undefined ? est.nombre : est.nombre_estudiante);
+}
+
+function compararEstudiantesAlfabetico(a, b) {
+    const ka = claveOrdenEstudiante(a), kb = claveOrdenEstudiante(b);
+    return _collatorEstudiantes.compare(ka, kb)
+        || ka.localeCompare(kb, 'es')
+        || String((a && a.cedula) || '').localeCompare(String((b && b.cedula) || ''));
+}
+
+// Ordena EN SITIO (y devuelve la misma lista). porNivel = true agrupa
+// primero por nivel (Primero → Sexto) y dentro de cada nivel en orden
+// alfabético. campoNivel permite usar otra columna (ej. nivel_destino).
+function ordenarEstudiantes(lista, porNivel, campoNivel) {
+    if (!Array.isArray(lista)) return lista;
+    const campo = campoNivel || 'nivel';
+    const pos = (n) => { const i = ORDEN_NIVELES_REGISTRO.indexOf(n); return i === -1 ? 99 : i; };
+    return lista.sort((a, b) => (porNivel ? (pos(a && a[campo]) - pos(b && b[campo])) : 0) || compararEstudiantesAlfabetico(a, b));
+}
+
+// ============================================================
 // NORMALIZACIÓN ESTRICTA para comparar nombres de docentes y
 // nombres de materias entre módulos (Matrícula, Directorio/Carga
 // y Calificar). Ignora tildes, mayúsculas/minúsculas y espacios
@@ -1130,8 +1170,9 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             if (!selectEdit) return;
             selectEdit.innerHTML = '<option value="">-- Nuevo ingreso (Matrícula regular) --</option>';
 
-            const { data, error } = await supabaseClient.from('estudiantes').select('nombre, cedula, nivel, activo').order('nombre');
+            const { data, error } = await supabaseClient.from('estudiantes').select('nombre, cedula, nivel, activo');
             if (error || !data) return;
+            ordenarEstudiantes(data);
 
             data.forEach(est => {
                 const opt = document.createElement('option');
@@ -1147,12 +1188,13 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             if (selectEdit) {
                 selectEdit.innerHTML = '<option value="">-- Cargando por nivel filtrado --</option>';
 
-                let query = supabaseClient.from('estudiantes').select('nombre, cedula, nivel, activo').order('nombre');
+                let query = supabaseClient.from('estudiantes').select('nombre, cedula, nivel, activo');
                 if (cicloFiltro) {
                     query = query.eq('nivel', cicloFiltro);
                 }
 
                 const { data, error } = await query;
+                ordenarEstudiantes(data);
                 if (error || !data) {
                     selectEdit.innerHTML = '<option value="">-- Sin resultados --</option>';
                 } else {
@@ -1184,7 +1226,8 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
             contenedor.innerHTML = '<p>Cargando estudiantes...</p>';
 
-            const { data, error } = await supabaseClient.from('estudiantes').select('cedula, nombre, nivel').eq('nivel', nivel).eq('activo', true).order('nombre');
+            const { data, error } = await supabaseClient.from('estudiantes').select('cedula, nombre, nivel').eq('nivel', nivel).eq('activo', true);
+            ordenarEstudiantes(data);
 
             if (error) {
                 contenedor.innerHTML = '<p style="color: red;">Error al cargar estudiantes: ' + error.message + '</p>';
@@ -1292,11 +1335,12 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
             contenedor.innerHTML = '<p>Cargando estudiantes...</p>';
 
-            let query = supabaseClient.from('estudiantes').select('cedula, nombre, nivel, activo').order('nombre');
+            let query = supabaseClient.from('estudiantes').select('cedula, nombre, nivel, activo');
             if (nivel) query = query.eq('nivel', nivel);
             if (!mostrarOcultos) query = query.eq('activo', true);
 
             const { data, error } = await query;
+            ordenarEstudiantes(data, !nivel);
 
             if (error) {
                 contenedor.innerHTML = '<p style="color: red;">Error al cargar estudiantes: ' + error.message + '</p>';
@@ -1737,7 +1781,8 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
         }
 
         async function descargarMatriculaExcel() {
-            const { data, error } = await supabaseClient.from('estudiantes').select('*').order('nivel');
+            const { data, error } = await supabaseClient.from('estudiantes').select('*');
+            ordenarEstudiantes(data, true);
             if (error || !data || data.length === 0) {
                 alert('No hay registros de matrícula para exportar.');
                 return;
@@ -1919,6 +1964,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
             const { data: docentes, error: errDoc } = await supabaseClient.from('docentes').select('*').order('nombre');
             const { data: estudiantes, error: errEst } = await supabaseClient.from('estudiantes').select('*').eq('activo', true);
+            ordenarEstudiantes(estudiantes, true);
 
             if (errDoc || errEst) {
                 contenedor.innerHTML = '<p style="color: red;">Error al consultar los datos para la carga académica.</p>';
@@ -2341,7 +2387,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 return;
             }
 
-            let estudiantes = estudiantesRaw || [];
+            let estudiantes = ordenarEstudiantes((estudiantesRaw || []).slice());
             if (instrumentoEspecifico && estudiantes.length > 0) {
                 estudiantes = estudiantes.filter(est => est.instrumento_principal === instrumentoEspecifico || est.instrumento_segundo === instrumentoEspecifico);
             }
@@ -2430,7 +2476,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 // registro de otro año se muestra como aviso, nunca dentro de las
                 // casillas (para que no se vuelva a guardar por error como dato nuevo).
                 const notaReg = (resActual && !resActual.otroAnio) ? resActual.fila : null;
-                const promedioGuardado = notaReg ? notaReg.promedio : '-';
+                const promedioGuardado = (notaReg && notaReg.promedio !== null && notaReg.promedio !== undefined && notaReg.promedio !== '') ? notaReg.promedio : '-';
                 const comentarioGuardado = notaReg && notaReg.comentario ? notaReg.comentario : '';
                 // Evidencia de cómo se calificó cada componente la última vez
                 // (queda guardada en notas.detalle_componentes como JSON).
@@ -2640,32 +2686,37 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 }
             });
 
-            // El promedio se calcula directamente de las notas escritas (no se lee del
-            // texto en pantalla). Si todavía no hay NINGÚN componente con nota, no se
-            // guarda nada: antes, escribir solo la reflexión guardaba un 0 por error.
+            // GUARDADO PARCIAL: se guarda lo que el docente haya digitado aunque la
+            // planilla no esté completa. El promedio se calcula solo con los
+            // componentes que ya tienen nota (no se leen del texto en pantalla).
+            // Si todavía no hay NINGÚN componente con nota pero sí hay reflexión,
+            // se guarda la reflexión con promedio VACÍO (null), nunca con un 0:
+            // informes, cuadros y promoción ya tratan esa fila como "sin nota".
             const idsConNota = Object.keys(detalleComponentes);
             if (idsConNota.length > 0) {
                 promedioFinal = Number(idsConNota.reduce((acc, id) => acc + (detalleComponentes[id].puntos ? detalleComponentes[id].valor : detalleComponentes[id].valor * detalleComponentes[id].peso), 0).toFixed(2));
             }
+            const hayNota = !isNaN(promedioFinal);
+            const totalComponentes = document.querySelectorAll(`.input-rubro-${cedula}`).length;
+            const notaParcial = hayNota && idsConNota.length < totalComponentes;
 
-            if (isNaN(promedioFinal)) {
-                // En modo automático simplemente esperamos (el docente sigue
-                // llenando componentes); en modo manual sí avisamos.
-                if (!silencioso) alert('Por favor ingrese las notas en los componentes antes de guardar.');
+            if (!hayNota && !comentario) {
+                // No hay nada digitado todavía: no hay qué guardar.
+                if (!silencioso) alert('No hay notas ni reflexión digitadas para guardar todavía.');
                 else if (status) { status.style.color = '#94a3b8'; status.innerText = ''; }
                 return;
             }
 
             // Conducta: la nota se guarda aunque todavía falte la reflexión (queda como
             // pendiente en el Historial); así la docente nunca pierde lo que ya digitó.
-            const reflexionPendiente = esConducta && !comentario;
+            const reflexionPendiente = esConducta && hayNota && !comentario;
 
             const datos = { 
                 cedula_estudiante: String(cedula), 
                 materia: String(materia), 
                 periodo: String(periodo), 
                 anio_lectivo: anioLectivoActivo,
-                promedio: Number(promedioFinal),
+                promedio: hayNota ? Number(promedioFinal) : null,
                 comentario: String(comentario),
                 detalle_componentes: detalleComponentes,
                 // Rastro de auditoría: quién hizo el último cambio y cuándo.
@@ -2679,10 +2730,21 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             try {
                 const { error } = await supabaseClient.from('notas').upsert([datos], { onConflict: 'cedula_estudiante,materia,periodo,anio_lectivo' });
                 if (error) {
-                    marcarEstado('Error al guardar: ' + error.message, '#dc2626');
+                    // Si la columna notas.promedio sigue como NOT NULL en Supabase, una
+                    // reflexión sin nota no puede guardarse: se avisa con claridad.
+                    const esNotNull = !hayNota && (error.code === '23502' || /null/i.test(error.message || ''));
+                    marcarEstado(esNotNull
+                        ? 'No se pudo guardar la reflexión sin nota: en Supabase la columna notas.promedio debe permitir valores vacíos (ALTER TABLE notas ALTER COLUMN promedio DROP NOT NULL;).'
+                        : 'Error al guardar: ' + error.message, '#dc2626');
                 } else {
                     const cuando = new Date().toLocaleTimeString('es-CR', { hour: '2-digit', minute: '2-digit' });
-                    if (reflexionPendiente) {
+                    if (!hayNota) {
+                        marcarEstado(`✓ Reflexión guardada (${cuando}). Notas pendientes.`, '#b45309');
+                    } else if (notaParcial && !silencioso) {
+                        marcarEstado(`Calificación PARCIAL guardada para la cédula ${cedula} (${idsConNota.length} de ${totalComponentes} componentes). Puede completarla después.`, '#b45309');
+                    } else if (notaParcial) {
+                        marcarEstado(`✓ Guardado parcial (${cuando}): ${idsConNota.length} de ${totalComponentes} componentes.`, '#b45309');
+                    } else if (reflexionPendiente) {
                         marcarEstado(`✓ Nota guardada (${cuando}). ⚠ Falta la reflexión de Conducta.`, '#b45309');
                     } else {
                         marcarEstado(silencioso ? `✓ Guardado automáticamente (${cuando})` : `¡Calificación guardada con éxito para la cédula ${cedula} (Año lectivo ${anioLectivoActivo})!`, '#166534');
@@ -3044,6 +3106,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             contenedor.innerHTML = '<p>Cargando registro histórico institucional...</p>';
 
             const { data: estudiantes, error: errEst } = await supabaseClient.from('estudiantes').select('*').eq('nivel', nivel).eq('activo', true);
+            ordenarEstudiantes(estudiantes);
             if (errEst) {
                 contenedor.innerHTML = '<p style="color: red;">Error al cargar estudiantes: ' + escapeHTML(errEst.message) + '</p>';
                 return;
@@ -3112,6 +3175,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             }
 
             const { data, error } = await supabaseClient.from('estudiantes').select('*').eq('nivel', nivel).eq('activo', true);
+            ordenarEstudiantes(data);
             if (error || !data || data.length === 0) {
                 selectEstudiantes.innerHTML = '<option value="">No hay estudiantes en este nivel</option>';
                 return;
@@ -3497,6 +3561,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
             let niveles = ciclo === 'Primer Ciclo' ? ['Primero', 'Segundo', 'Tercero'] : ['Cuarto', 'Quinto', 'Sexto'];
             const { data: estudiantes, error: errEst } = await supabaseClient.from('estudiantes').select('*').in('nivel', niveles).eq('activo', true);
+            ordenarEstudiantes(estudiantes, true);
             if (errEst) {
                 contenedor.innerHTML = '<p style="color: red;">Error al cargar estudiantes: ' + escapeHTML(errEst.message) + '</p>';
                 return;
@@ -3706,7 +3771,14 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
             contenedor.innerHTML = '<p>Cargando historial...</p>';
 
-            const { data, error } = await supabaseClient.from('historial_promociones').select('*').eq('anio_lectivo', parseInt(anioConsulta, 10)).order('nivel_destino').order('nombre_estudiante');
+            const { data, error } = await supabaseClient.from('historial_promociones').select('*').eq('anio_lectivo', parseInt(anioConsulta, 10)).order('nivel_destino');
+            // Dentro de cada nivel destino: orden alfabético (apellidos y nombres).
+            // El orden de los grupos (nivel_destino) se mantiene como lo devuelve la consulta.
+            if (Array.isArray(data)) {
+                const ordenGrupos = [];
+                data.forEach(r => { if (!ordenGrupos.includes(r.nivel_destino)) ordenGrupos.push(r.nivel_destino); });
+                data.sort((a, b) => (ordenGrupos.indexOf(a.nivel_destino) - ordenGrupos.indexOf(b.nivel_destino)) || compararEstudiantesAlfabetico(a, b));
+            }
 
             if (error) {
                 contenedor.innerHTML = '<p style="color: red;">Error al cargar el historial: ' + error.message + ' (recuerde crear la tabla historial_promociones en Supabase).</p>';
@@ -3744,7 +3816,8 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
             contenedor.innerHTML = '<p>Cargando lista de contactos...</p>';
 
-            const { data, error } = await supabaseClient.from('estudiantes').select('*').eq('nivel', nivel).eq('activo', true).order('nombre');
+            const { data, error } = await supabaseClient.from('estudiantes').select('*').eq('nivel', nivel).eq('activo', true);
+            ordenarEstudiantes(data);
 
             if (error) {
                 contenedor.innerHTML = '<p style="color: red;">Error al cargar contactos: ' + error.message + '</p>';
@@ -3831,7 +3904,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 return;
             }
 
-            data.sort((a, b) => (a.nombre || '').localeCompare(b.nombre || ''));
+            ordenarEstudiantes(data);
 
             let filasTablaHTML = '';
             data.forEach((est, index) => {
@@ -3898,7 +3971,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 return;
             }
 
-            data.sort((a, b) => (a.nombre || '').localeCompare(b.nombre || ''));
+            ordenarEstudiantes(data);
 
             let csvContent = `\uFEFF"LISTA OFICIAL - ${seleccion.toUpperCase()}"\n`;
             csvContent += '"N°","Cédula","Apellidos y Nombres","Nivel"\n';
@@ -3962,7 +4035,8 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
             let query = supabaseClient.from('estudiantes').select('cedula, nombre, nivel, matricula_pagada, materiales_sem1_pagado, materiales_sem2_pagado').eq('activo', true);
             if (nivel) query = query.eq('nivel', nivel);
-            const { data, error } = await query.order('nivel').order('nombre');
+            const { data, error } = await query;
+            ordenarEstudiantes(data, true);
 
             if (error) {
                 contenedor.innerHTML = '<p style="color: red;">Error al cargar estudiantes: ' + error.message + '</p>';
@@ -4030,7 +4104,8 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
             let queryEst = supabaseClient.from('estudiantes').select('cedula, nombre, nivel').eq('activo', true);
             if (nivel) queryEst = queryEst.eq('nivel', nivel);
-            const { data: estudiantes, error: errEst } = await queryEst.order('nivel').order('nombre');
+            const { data: estudiantes, error: errEst } = await queryEst;
+            ordenarEstudiantes(estudiantes, true);
 
             if (errEst) {
                 contenedor.innerHTML = '<p style="color: red;">Error al cargar estudiantes: ' + errEst.message + '</p>';
@@ -4107,6 +4182,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             contenedor.innerHTML = '<p>Calculando estadísticas...</p>';
 
             const { data: estudiantes, error: errEst } = await supabaseClient.from('estudiantes').select('cedula, nombre, nivel, matricula_pagada, materiales_sem1_pagado, materiales_sem2_pagado').eq('activo', true);
+            ordenarEstudiantes(estudiantes, true);
 
             if (errEst) {
                 contenedor.innerHTML = '<p style="color: red;">Error: ' + errEst.message + '</p>';
@@ -4170,7 +4246,8 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 return;
             }
 
-            const { data, error } = await supabaseClient.from('estudiantes').select('*').eq('nivel', nivel).eq('activo', true).order('nombre');
+            const { data, error } = await supabaseClient.from('estudiantes').select('*').eq('nivel', nivel).eq('activo', true);
+            ordenarEstudiantes(data);
             if (error || !data || data.length === 0) {
                 selectEstudiantes.innerHTML = '<option value="">No hay estudiantes en este nivel</option>';
                 return;
@@ -4780,7 +4857,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
             const ordenNivel = ['Primero', 'Segundo', 'Tercero', 'Cuarto', 'Quinto', 'Sexto'];
             const posMateria = (valor) => { const i = ORDEN_MATERIAS.findIndex(n => normalizarTexto(n) === claveMateria(valor)); return i === -1 ? 999 : i; };
-            const estsOrdenados = [...ests].sort((a, b) => (ordenNivel.indexOf(a.nivel) - ordenNivel.indexOf(b.nivel)) || String(a.nombre).localeCompare(String(b.nombre), 'es'));
+            const estsOrdenados = [...ests].sort((a, b) => (ordenNivel.indexOf(a.nivel) - ordenNivel.indexOf(b.nivel)) || compararEstudiantesAlfabetico(a, b));
 
             const cuenta = { filas: 0, completas: 0, conAlertas: 0 };
             const porTipo = {};
