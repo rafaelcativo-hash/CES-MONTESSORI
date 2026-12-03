@@ -33,7 +33,7 @@ function escapeHTML(texto) {
 // tildes, por eso el orden SIEMPRE se aplica aquí en el navegador.
 // ============================================================
 // ---- MARCA DE VERSIÓN: permite comprobar que el navegador cargó ESTE archivo ----
-const VERSION_APP_LOGIC = '2026-12-03d acta por nivel en dos columnas + Word del informe en 2 hojas';
+const VERSION_APP_LOGIC = '2026-12-03e firma I Ciclo más intensa + acta en dos columnas + Word del informe en 2 hojas';
 console.log('%c[app-logic] versión ' + VERSION_APP_LOGIC, 'color:#166534;font-weight:bold');
 (function mostrarMarcaVersion() {
     const pintar = () => {
@@ -3618,6 +3618,50 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                     </div>
                 </div>
             `;
+            // Firma de I Ciclo: la de la docente se ve más clara que la de la directora.
+            // Se oscurece la tinta de la imagen (sin tocar el fondo blanco) para que
+            // ambas firmas se vean igual de intensas en pantalla, impresión, PDF y Word.
+            if (esPrimerCiclo) {
+                const imgFirma = contenedor.querySelector('img[alt="Firma Autorizada"]');
+                if (imgFirma) intensificarFirma(imgFirma, FIRMA_INTENSIDAD_I_CICLO);
+            }
+        }
+
+
+        // Intensidad de la firma de I Ciclo (1 = sin cambio; 2.2 = tinta bastante
+        // más oscura). Si se ve demasiado oscura o todavía clara, ajuste este número.
+        const FIRMA_INTENSIDAD_I_CICLO = 2.2;
+
+        // Oscurece la tinta de una imagen de firma: cada color se eleva a una
+        // potencia (curva gamma), así los grises claros se vuelven oscuros y el
+        // blanco del fondo se mantiene blanco. Reemplaza la imagen por la versión
+        // corregida, que luego usan igual la impresión, el PDF y el Word.
+        function intensificarFirma(img, gamma) {
+            if (!img || img.dataset.intensificada === '1') return;
+            const procesar = () => {
+                try {
+                    const w = img.naturalWidth, h = img.naturalHeight;
+                    if (!w || !h) return;
+                    const canvas = document.createElement('canvas');
+                    canvas.width = w; canvas.height = h;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0);
+                    const datos = ctx.getImageData(0, 0, w, h);
+                    const px = datos.data;
+                    const tabla = new Uint8ClampedArray(256);
+                    for (let i = 0; i < 256; i++) tabla[i] = i >= 235 ? 255 : Math.round(255 * Math.pow(i / 235, gamma)); // el fondo casi blanco queda blanco limpio
+                    for (let i = 0; i < px.length; i += 4) {
+                        px[i] = tabla[px[i]]; px[i + 1] = tabla[px[i + 1]]; px[i + 2] = tabla[px[i + 2]];
+                    }
+                    ctx.putImageData(datos, 0, 0);
+                    img.dataset.intensificada = '1';
+                    img.src = canvas.toDataURL('image/png');
+                } catch (e) {
+                    console.error('No se pudo intensificar la firma:', e);
+                }
+            };
+            if (img.complete && img.naturalWidth) procesar();
+            else img.addEventListener('load', procesar, { once: true });
         }
 
         function descargarInformePDF() {
