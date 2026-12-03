@@ -33,7 +33,7 @@ function escapeHTML(texto) {
 // tildes, por eso el orden SIEMPRE se aplica aquí en el navegador.
 // ============================================================
 // ---- MARCA DE VERSIÓN: permite comprobar que el navegador cargó ESTE archivo ----
-const VERSION_APP_LOGIC = '2026-12-03 Word del informe en 2 hojas + apellidos primero';
+const VERSION_APP_LOGIC = '2026-12-03c acta simple por nivel + Word del informe en 2 hojas';
 console.log('%c[app-logic] versión ' + VERSION_APP_LOGIC, 'color:#166534;font-weight:bold');
 (function mostrarMarcaVersion() {
     const pintar = () => {
@@ -681,7 +681,21 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                     });
                 }
 
-                const estilosWord = esInformeHogar ? `
+                const esActaNivel = elementId === 'plantilla-acta-nivel';
+                if (esActaNivel) {
+                    copia.querySelectorAll('style, script, .no-print, button').forEach(n => n.remove());
+                    copia.querySelectorAll('table').forEach(t => { t.setAttribute('width', '100%'); });
+                }
+                const estilosWord = esActaNivel ? `
+                @page WordSection1 { size: 21cm 29.7cm; margin: 1.5cm; }
+                div.WordSection1 { page: WordSection1; }
+                body { font-family: 'Century Gothic', 'Segoe UI', sans-serif; font-size: 8pt; color: #1e293b; margin: 0; }
+                p { margin: 0; }
+                table.acta-tabla { border-collapse: collapse; width: 100%; }
+                table.acta-tabla th, table.acta-tabla td { border: 1px solid #94a3b8; padding: 3px 5px; text-align: center; font-size: 9pt; }
+                table.acta-tabla th { background-color: #1e293b; color: #ffffff; }
+                .acta-reprobada { color: #b91c1c; font-weight: bold; }
+            ` : esInformeHogar ? `
                 @page WordSection1 { size: 21cm 29.7cm; margin: 1cm 1cm 1cm 1cm; mso-header-margin: 0.5cm; mso-footer-margin: 0.5cm; }
                 div.WordSection1 { page: WordSection1; }
                 body { font-family: 'Century Gothic', 'CenturyGothic', 'Segoe UI', sans-serif; font-size: 8.5pt; line-height: 125%; color: #1e293b; margin: 0; }
@@ -713,6 +727,10 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 let cuerpo = copia.innerHTML
                     .replace(/var\((--[a-z-]+)\)/g, (m, v) => COLORES_WORD[v] || m)
                     .replace(/data-mhtml="([^"]*)"/g, 'src="$1"');
+                if (esActaNivel) {
+                    cuerpo = cuerpo.replace(/font-size:\s*([\d.]+)px/gi, (m, n) => 'font-size: ' + (Math.round(parseFloat(n) * 0.75 * 10) / 10) + 'pt');
+                    cuerpo = '<div class="WordSection1">' + cuerpo + '</div>';
+                }
                 if (esInformeHogar) {
                     // Letras en pt, a la misma escala que la vista previa / PDF (1 px = 0,75 pt).
                     cuerpo = cuerpo.replace(/font-size:\s*([\d.]+)px/gi, (m, n) => 'font-size: ' + (Math.round(parseFloat(n) * 0.75 * escalaWord * 10) / 10) + 'pt');
@@ -5090,4 +5108,158 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 : '<p style="color: #64748b; text-align: center;">No hay registros que coincidan con los filtros.</p>';
         }
 
+
+        // ============================================================
+        // ACTA DE CALIFICACIONES POR NIVEL (Informes)
+        // Un documento por nivel y período (o anual): cada estudiante en orden
+        // alfabético por apellidos, con la nota de cada asignatura, promedio,
+        // condición (aprobado con 65 o más), resumen del grupo y firmas.
+        // Se puede imprimir, descargar en PDF (A4 horizontal) o en Word.
+        // ============================================================
+        function inyectarActaPorNivel() {
+            if (document.getElementById('acta-nivel-panel')) return;
+            const ancla = document.getElementById('inf-nivel-sel');
+            const seccion = ancla ? ancla.closest('section, .tab-content') : null;
+            if (!seccion) return;
+
+            const panel = document.createElement('fieldset');
+            panel.id = 'acta-nivel-panel';
+            panel.style.marginTop = '25px';
+            panel.innerHTML = `
+                <legend>Acta de Calificaciones por Nivel</legend>
+                <div class="form-grid">
+                    <div class="form-group"><label>Año Lectivo</label><select id="acta-anio-sel"></select></div>
+                    <div class="form-group"><label>Nivel</label>
+                        <select id="acta-nivel-sel">
+                            <option value="">Seleccione un nivel</option>
+                            <option value="Primero">Primero</option><option value="Segundo">Segundo</option><option value="Tercero">Tercero</option>
+                            <option value="Cuarto">Cuarto</option><option value="Quinto">Quinto</option><option value="Sexto">Sexto</option>
+                        </select></div>
+                    <div class="form-group" style="justify-content: flex-end;"><button type="button" class="action-btn" onclick="generarActaNivel()">Generar Acta</button></div>
+                </div>
+                <div id="acta-msg" style="font-size: 12px; color: #64748b;"></div>
+                <div id="contenedor-acta-nivel"></div>
+            `;
+            seccion.appendChild(panel);
+
+            // Estilos de impresión propios del acta (hoja horizontal, solo el acta).
+            if (!document.getElementById('estilos-acta-nivel')) {
+                const st = document.createElement('style');
+                st.id = 'estilos-acta-nivel';
+                st.textContent = `
+                    #plantilla-acta-nivel { font-family: 'Century Gothic', 'Segoe UI', sans-serif; font-size: 11px; background: #fff; border: 2px solid #1e293b; border-radius: 8px; padding: 20px; margin-top: 15px; box-sizing: border-box; }
+                    #plantilla-acta-nivel table.acta-tabla { width: 100%; border-collapse: collapse; display: table; font-size: 10px; }
+                    #plantilla-acta-nivel table.acta-tabla th, #plantilla-acta-nivel table.acta-tabla td { border: 1px solid #94a3b8; padding: 3px 4px; text-align: center; white-space: normal; }
+                    #plantilla-acta-nivel table.acta-tabla th { background: #1e293b; color: #fff; font-size: 9px; }
+                    #plantilla-acta-nivel .acta-reprobada { color: #b91c1c; font-weight: bold; }
+                    @media print {
+                        body.imprimiendo-acta * { visibility: hidden !important; }
+                        body.imprimiendo-acta #plantilla-acta-nivel, body.imprimiendo-acta #plantilla-acta-nivel * { visibility: visible !important; }
+                        body.imprimiendo-acta #plantilla-acta-nivel { position: absolute; left: 0; top: 0; width: 100%; border: none; margin: 0; padding: 0; }
+                    }
+                `;
+                document.head.appendChild(st);
+            }
+
+            if (typeof inicializarSelectAnios === 'function') inicializarSelectAnios('acta-anio-sel', anioLectivoActivo);
+            const selAnio = document.getElementById('acta-anio-sel');
+            if (selAnio && selAnio.options.length === 0) {
+                const o = document.createElement('option'); o.value = anioLectivoActivo; o.textContent = anioLectivoActivo; selAnio.appendChild(o);
+            }
+        }
+
+        function imprimirActaNivel(nombreArchivo) {
+            document.body.classList.add('imprimiendo-acta');
+            const quitar = () => { document.body.classList.remove('imprimiendo-acta'); window.removeEventListener('afterprint', quitar); };
+            window.addEventListener('afterprint', quitar);
+            imprimirConNombre(nombreArchivo);
+            setTimeout(quitar, 60000);
+        }
+
+        async function generarActaNivel() {
+            const nivel = document.getElementById('acta-nivel-sel').value;
+            const anio = parseInt(document.getElementById('acta-anio-sel').value, 10) || anioLectivoActivo;
+            const contenedor = document.getElementById('contenedor-acta-nivel');
+            const msg = document.getElementById('acta-msg');
+            msg.innerText = '';
+            if (!nivel) { contenedor.innerHTML = '<p style="color: #64748b;">Seleccione el nivel para generar el acta.</p>'; return; }
+            contenedor.innerHTML = '<p>Generando acta...</p>';
+
+            const { data: estudiantes, error: errEst } = await supabaseClient.from('estudiantes').select('*').eq('nivel', nivel).eq('activo', true);
+            if (errEst) { contenedor.innerHTML = '<p style="color: red;">Error al cargar estudiantes: ' + escapeHTML(errEst.message) + '</p>'; return; }
+            if (!estudiantes || estudiantes.length === 0) { contenedor.innerHTML = `<p>No hay estudiantes activos en ${escapeHTML(nivel)}.</p>`; return; }
+            ordenarEstudiantes(estudiantes);
+
+            const { data: notas, error: errNotas } = await supabaseClient.from('notas').select('*').eq('anio_lectivo', anio).in('cedula_estudiante', estudiantes.map(e => e.cedula));
+            if (errNotas) { contenedor.innerHTML = '<p style="color: red;">Error al cargar las notas: ' + escapeHTML(errNotas.message) + '</p>'; return; }
+            const notasPorEstudiante = agruparNotasPorEstudiante(notas || []);
+
+            // Acta simple: por estudiante, el promedio general de cada período
+            // (promedio de todas sus asignaturas con nota en ese período).
+            const promedioPeriodo = (notasEst, periodoNombre) => {
+                const valores = materiasUnicasConNota(notasEst, null).map(m => {
+                    const r = resolverNota(notasEst, m, periodoNombre, anio);
+                    return promedioNumerico(r && !r.otroAnio ? r.fila : null);
+                }).filter(v => v !== null);
+                return valores.length ? Number((valores.reduce((x, y) => x + y, 0) / valores.length).toFixed(2)) : null;
+            };
+            const celda = (v) => v === null ? '<td>—</td>' : `<td${v < 65 ? ' class="acta-reprobada"' : ''}><b>${v}</b></td>`;
+            let filas = '';
+            estudiantes.forEach((est, idx) => {
+                const notasEst = notasPorEstudiante.get(String(est.cedula)) || [];
+                filas += `<tr><td>${idx + 1}</td><td>${escapeHTML(est.cedula)}</td><td style="text-align:left;"><b>${escapeHTML(nombreEstudianteParaMostrar(est))}</b></td>${celda(promedioPeriodo(notasEst, 'Primer Periodo'))}${celda(promedioPeriodo(notasEst, 'Segundo Periodo'))}</tr>`;
+            });
+
+            // Docente guía: el docente académico que más se repite en el grupo.
+            const conteo = {};
+            estudiantes.forEach(e => { if (e.docente_academico) conteo[e.docente_academico] = (conteo[e.docente_academico] || 0) + 1; });
+            const docenteGuia = Object.keys(conteo).sort((a, b) => conteo[b] - conteo[a])[0] || '';
+            const hoy = new Date().toLocaleDateString('es-CR', { day: '2-digit', month: 'long', year: 'numeric' });
+            const nombreArchivo = `Acta_Calificaciones_${nivel}_${anio}`;
+            const firma = (rotulo, nombre) => `<td style="border:none; width:33%; text-align:center; padding:30px 10px 0 10px; vertical-align:bottom;"><div style="border-top:1px solid #1e293b; margin:0 15px; padding-top:4px; font-size:10px;"><b>${escapeHTML(nombre || '')}</b><br>${rotulo}</div></td>`;
+
+            contenedor.innerHTML = `
+                <div class="no-print" style="display:flex; gap:10px; flex-wrap:wrap; margin-top:12px;">
+                    <button type="button" class="action-btn" onclick="imprimirActaNivel('${nombreArchivo}')">Imprimir</button>
+                    <button type="button" class="success-btn" onclick="descargarActaNivelPDF('${nombreArchivo}')">Descargar PDF</button>
+                    <button type="button" class="warning-btn" onclick="exportarComoWord('plantilla-acta-nivel', '${nombreArchivo}')">Guardar en Word (Editable)</button>
+                </div>
+                <div id="plantilla-acta-nivel">
+                    <div class="encabezado-informe-full" style="text-align:center; margin-bottom:10px;">
+                        <img src="${LOGO_ENCABEZADO_SRC}" alt="Encabezado Institucional" data-ancho-word="680" style="max-width:100%; max-height:70px; height:auto;">
+                    </div>
+                    <div style="text-align:center; margin-bottom:8px;">
+                        <p style="margin:0; font-size:14px; font-weight:bold; text-transform:uppercase; color:#000;">Acta de Calificaciones — ${escapeHTML(nivel)} — Año Lectivo ${anio}</p>
+                        <p style="margin:2px 0 0 0; font-size:11px; font-weight:bold; text-transform:uppercase; color:#000;">Dirección Regional de Heredia - Circuito Escolar 04 · Centro Educativo Shkénuk</p>
+                    </div>
+                    <table class="acta-tabla">
+                        <thead><tr><th style="width:5%;">N.º</th><th style="width:15%;">Cédula</th><th>Apellidos y nombre</th><th style="width:15%;">I Periodo</th><th style="width:15%;">II Periodo</th></tr></thead>
+                        <tbody>${filas}</tbody>
+                    </table>
+                    <p style="margin:8px 0 0 0; font-size:10px;"><b>Matrícula:</b> ${estudiantes.length} &nbsp;·&nbsp; Promedio general de las asignaturas en cada período. &nbsp; — = sin nota registrada.</p>
+                    <table style="width:100%; border-collapse:collapse; margin-top:20px;"><tr>
+                        ${firma('Docente guía', docenteGuia)}${firma('Dirección', '')}${firma('Sello', '')}
+                    </tr></table>
+                    <p style="margin:12px 0 0 0; font-size:9px; color:#475569; text-align:right;">Emitida el ${hoy}</p>
+                </div>
+            `;
+        }
+
+        function descargarActaNivelPDF(nombreArchivo) {
+            const el = document.getElementById('plantilla-acta-nivel');
+            if (!el) return;
+            const msg = document.getElementById('acta-msg');
+            msg.innerText = 'Generando PDF...';
+            html2pdf().from(el).set({
+                margin: [8, 8, 8, 8],
+                filename: nombreArchivo + '.pdf',
+                image: { type: 'jpeg', quality: 0.98 },
+                html2canvas: { scale: 2, useCORS: true },
+                jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+                pagebreak: { mode: ['css', 'legacy'] }
+            }).save().then(() => { msg.innerText = 'PDF descargado: ' + nombreArchivo + '.pdf'; })
+              .catch(err => { msg.innerText = 'No se pudo generar el PDF: ' + (err && err.message ? err.message : err); });
+        }
+
         inyectarPestanaHistorial();
+        inyectarActaPorNivel();
