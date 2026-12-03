@@ -33,7 +33,7 @@ function escapeHTML(texto) {
 // tildes, por eso el orden SIEMPRE se aplica aquí en el navegador.
 // ============================================================
 // ---- MARCA DE VERSIÓN: permite comprobar que el navegador cargó ESTE archivo ----
-const VERSION_APP_LOGIC = '2026-12-02b apellidos primero + orden A-Z + guardado parcial';
+const VERSION_APP_LOGIC = '2026-12-03 Word del informe en 2 hojas + apellidos primero';
 console.log('%c[app-logic] versión ' + VERSION_APP_LOGIC, 'color:#166534;font-weight:bold');
 (function mostrarMarcaVersion() {
     const pintar = () => {
@@ -97,7 +97,7 @@ function claveOrdenEstudiante(est) {
 // guardado en Matrícula no se toca. Nunca se pierde ninguna palabra:
 // solo se reordenan. Si no se puede separar (una sola palabra) se
 // muestra tal cual.
-function nombreParaMostrar(est) {
+function nombreEstudianteParaMostrar(est) {
     if (!est) return '';
     const clave = claveOrdenEstudiante(est);
     return clave || String(est.nombre || est.nombre_estudiante || '');
@@ -561,7 +561,13 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 const partes = [];                 // imágenes a incrustar
                 const yaIncrustadas = new Map();   // misma imagen usada dos veces = una sola parte
                 let fallidas = 0;
-                const ANCHO_MAX_WORD = 680;        // 18 cm: ancho útil de la hoja en Word
+                // INFORME AL HOGAR: el Word se arma con las MISMAS medidas que el PDF
+                // (hoja A4, márgenes de 1 cm, 19 cm útiles = 718 px) y a la misma
+                // escala de la vista previa, para que salga igual: 2 hojas.
+                const esInformeHogar = elementId === 'plantilla-informe-oficial';
+                const ANCHO_MAX_WORD = esInformeHogar ? 718 : 680;   // 19 cm / 18 cm de ancho útil
+                const anchoVistaPrevia = Math.round(original.getBoundingClientRect().width) || 718;
+                const escalaWord = esInformeHogar ? Math.min(1, 718 / anchoVistaPrevia) : 1;
 
                 for (let i = 0; i < imgsCopia.length; i++) {
                     const imgCopia = imgsCopia[i];
@@ -601,7 +607,11 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                     // object-fit, así que se le da el ancho y alto ya calculados.
                     const natW = imgOrig.naturalWidth || 0;
                     const natH = imgOrig.naturalHeight || 0;
-                    let ancho = parseInt(imgCopia.getAttribute('data-ancho-word') || '', 10);
+                    let ancho = esInformeHogar ? 0 : parseInt(imgCopia.getAttribute('data-ancho-word') || '', 10);
+                    if (esInformeHogar && !imgCopia.closest('.encabezado-informe-full')) {
+                        // Mismo tamaño relativo que en el PDF.
+                        ancho = Math.round((imgOrig.getBoundingClientRect().width || natW) * escalaWord);
+                    }
                     if (!ancho) {
                         if (imgCopia.closest('.encabezado-informe-full')) {
                             ancho = ANCHO_MAX_WORD;  // el encabezado va a todo el ancho de la hoja
@@ -618,7 +628,75 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                     }
                 }
 
-                const estilosWord = `
+                // Limpieza para Word: quita lo que Word no entiende y que le hacía
+                // perder el diseño (bloques <style> internos, flex, nowrap, overflow,
+                // !important, botones). Los saltos de página se pasan al formato de Word.
+                if (esInformeHogar) {
+                    copia.querySelectorAll('style, script, .no-print, button').forEach(n => n.remove());
+                    copia.querySelectorAll('[style]').forEach(el => {
+                        let st = el.getAttribute('style') || '';
+                        st = st.replace(/!important/gi, '')
+                               .replace(/(^|;)\s*display\s*:\s*(flex|inline-flex|grid)\s*(?=;|$)/gi, '$1')
+                               .replace(/(^|;)\s*(justify-content|align-items|flex-wrap|flex|gap|overflow|text-overflow|white-space|min-height|max-height|max-width|position|border-radius|box-shadow|(?<!page-)break-before|(?<!page-)break-inside)\s*:[^;]*/gi, '$1')
+                               .replace(/;\s*;+/g, ';').replace(/^\s*;/, '');
+                        el.setAttribute('style', st);
+                    });
+                    // Cajas con borde y fondo (reflexiones, citas): Word parte un <div> con
+                    // borde en varios recuadros y le suma espacio; como tabla de una sola
+                    // celda se ve como en el PDF y ocupa lo mismo.
+                    copia.querySelectorAll('.reflexion-item, .cita-montessori').forEach(caja => {
+                        const tabla = document.createElement('table');
+                        tabla.setAttribute('width', '100%');
+                        tabla.setAttribute('cellspacing', '0');
+                        tabla.setAttribute('cellpadding', '0');
+                        const esCita = caja.classList.contains('cita-montessori');
+                        const fondo = caja.style.backgroundColor || (esCita ? '#f8fafc' : '#ffffff');
+                        const colorBorde = caja.style.borderColor || caja.style.borderLeftColor || '#2563eb';
+                        tabla.setAttribute('style', `width: 100%; border-collapse: collapse; margin: ${esCita ? '10px' : '0'} 0 6px 0;`);
+                        const td = document.createElement('td');
+                        td.setAttribute('style', esCita
+                            ? `text-align: left; background: ${fondo}; border: none; border-left: 3px solid ${colorBorde}; padding: 6px 10px;`
+                            : `text-align: left; background: ${fondo}; border: 1px solid ${colorBorde}; border-left: 4px solid ${colorBorde}; padding: 5px 8px;`);
+                        while (caja.firstChild) td.appendChild(caja.firstChild);
+                        const tr = document.createElement('tr');
+                        tr.appendChild(td);
+                        tabla.appendChild(tr);
+                        caja.replaceWith(tabla);
+                    });
+                    // Todas las tablas de margen a margen, como en el PDF.
+                    copia.querySelectorAll('table').forEach(t => { t.setAttribute('width', '100%'); t.style.width = '100%'; });
+                    // Encabezado de cada reflexión (Materia / Docente) en un solo renglón.
+                    copia.querySelectorAll('td > div:first-child').forEach(d => {
+                        const spans = d.querySelectorAll(':scope > span');
+                        if (spans.length === 2) spans[1].insertAdjacentHTML('beforebegin', ' &nbsp;&nbsp;|&nbsp;&nbsp; ');
+                    });
+
+                    // Salto a la 2.ª hoja (Reflexiones Docentes) en el formato que Word respeta.
+                    copia.querySelectorAll('.salto-pagina-forzado').forEach(el => {
+                        const br = document.createElement('br');
+                        br.setAttribute('clear', 'all');
+                        br.setAttribute('style', 'mso-special-character: line-break; page-break-before: always;');
+                        el.parentNode.insertBefore(br, el);
+                        el.style.pageBreakBefore = '';
+                    });
+                }
+
+                const estilosWord = esInformeHogar ? `
+                @page WordSection1 { size: 21cm 29.7cm; margin: 1cm 1cm 1cm 1cm; mso-header-margin: 0.5cm; mso-footer-margin: 0.5cm; }
+                div.WordSection1 { page: WordSection1; }
+                body { font-family: 'Century Gothic', 'CenturyGothic', 'Segoe UI', sans-serif; font-size: 8.5pt; line-height: 125%; color: #1e293b; margin: 0; }
+                p { margin: 0; }
+                h3, h4 { color: #1e293b; margin: 0; }
+                table { border-collapse: collapse; width: 100%; mso-table-lspace: 0; mso-table-rspace: 0; }
+                table, th, td { border: 1px solid #94a3b8; }
+                th, td { padding: 3px 5px; text-align: center; font-size: 8.5pt; }
+                th { background-color: #1e293b; color: #ffffff; }
+                .encabezado-informe-full { text-align: center; margin: 0 0 14px 0; }
+                .reflexion-item { margin-bottom: 6px; }
+                .cita-montessori { margin-top: 12px; padding: 8px 12px; background: #f8fafc; border-left: 3px solid #2563eb; }
+                .cita-montessori p.texto-cita { font-size: 9.5pt; font-style: italic; color: #334155; }
+                .cita-montessori p.autor-cita { font-size: 9pt; font-weight: bold; color: #1e293b; text-align: right; margin-top: 4px; }
+            ` : `
                 @page { size: 21cm 29.7cm; margin: 1.5cm; }
                 :root { --primary: #1e293b; --secondary: #0f172a; --accent: #2563eb; --accent-hover: #1d4ed8; --bg-light: #f8fafc; --border: #cbd5e1; --text: #334155; }
                 body { font-family: 'Century Gothic', 'CenturyGothic', 'Segoe UI', sans-serif; font-size: 11pt; line-height: 1.35; color: #1e293b; width: 18cm; margin: 0 auto; }
@@ -632,9 +710,14 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 h3, h4 { color: #1e293b; }
             `;
 
-                const cuerpo = copia.innerHTML
+                let cuerpo = copia.innerHTML
                     .replace(/var\((--[a-z-]+)\)/g, (m, v) => COLORES_WORD[v] || m)
                     .replace(/data-mhtml="([^"]*)"/g, 'src="$1"');
+                if (esInformeHogar) {
+                    // Letras en pt, a la misma escala que la vista previa / PDF (1 px = 0,75 pt).
+                    cuerpo = cuerpo.replace(/font-size:\s*([\d.]+)px/gi, (m, n) => 'font-size: ' + (Math.round(parseFloat(n) * 0.75 * escalaWord * 10) / 10) + 'pt');
+                    cuerpo = '<div class="WordSection1">' + cuerpo + '</div>';
+                }
 
                 const htmlCompleto = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
 <head>
@@ -1237,7 +1320,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             data.forEach(est => {
                 const opt = document.createElement('option');
                 opt.value = est.cedula;
-                opt.textContent = `${nombreParaMostrar(est)} (Cédula: ${est.cedula} - Nivel: ${est.nivel})${est.activo === false ? ' [OCULTO]' : ''}`;
+                opt.textContent = `${nombreEstudianteParaMostrar(est)} (Cédula: ${est.cedula} - Nivel: ${est.nivel})${est.activo === false ? ' [OCULTO]' : ''}`;
                 selectEdit.appendChild(opt);
             });
         }
@@ -1262,7 +1345,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                     data.forEach(est => {
                         const opt = document.createElement('option');
                         opt.value = est.cedula;
-                        opt.textContent = `${nombreParaMostrar(est)} (Cédula: ${est.cedula} - Nivel: ${est.nivel})${est.activo === false ? ' [OCULTO]' : ''}`;
+                        opt.textContent = `${nombreEstudianteParaMostrar(est)} (Cédula: ${est.cedula} - Nivel: ${est.nivel})${est.activo === false ? ' [OCULTO]' : ''}`;
                         selectEdit.appendChild(opt);
                     });
                 }
@@ -1308,7 +1391,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 html += `
                     <tr>
                         <td>${escapeHTML(est.cedula)}</td>
-                        <td style="text-align: left;"><b>${escapeHTML(nombreParaMostrar(est))}</b></td>
+                        <td style="text-align: left;"><b>${escapeHTML(nombreEstudianteParaMostrar(est))}</b></td>
                         <td><button type="button" class="warning-btn" style="padding: 4px 10px; font-size: 11px;" onclick="abrirEdicionMiMatricula('${escapeHTML(est.cedula)}')">Editar Datos</button></td>
                     </tr>
                 `;
@@ -1431,7 +1514,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 html += `
                     <tr>
                         <td>${escapeHTML(est.cedula)}</td>
-                        <td style="text-align: left;"><b>${escapeHTML(nombreParaMostrar(est))}</b></td>
+                        <td style="text-align: left;"><b>${escapeHTML(nombreEstudianteParaMostrar(est))}</b></td>
                         <td>${escapeHTML(est.nivel)}</td>
                         <td><span style="padding: 3px 8px; border-radius: 4px; font-size: 11px; background: ${estaOculto ? '#fef3c7; color: #92400e;' : '#dcfce7; color: #166534;'}">${estaOculto ? 'OCULTO' : 'ACTIVO'}</span></td>
                         <td style="white-space: nowrap;">
@@ -1853,7 +1936,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             data.forEach(est => {
                 const fila = [
                     csvCelda(est.cedula),
-                    csvCelda(nombreParaMostrar(est)),
+                    csvCelda(nombreEstudianteParaMostrar(est)),
                     csvCelda(est.nivel),
                     csvCelda(est.activo === false ? 'Oculto' : 'Activo'),
                     csvCelda(est.fecha_nacimiento),
@@ -2574,7 +2657,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
                 html += `
                     <tr>
-                        <td style="${celdaBase} text-align: left; white-space: normal; min-width: 150px; max-width: 220px;"><b>${escapeHTML(nombreParaMostrar(est))}</b><br><small>Inst. Princ: ${escapeHTML(est.instrumento_principal) || 'N/A'} | Inst. 2do: ${escapeHTML(est.instrumento_segundo) || 'Ninguno'}</small></td>
+                        <td style="${celdaBase} text-align: left; white-space: normal; min-width: 150px; max-width: 220px;"><b>${escapeHTML(nombreEstudianteParaMostrar(est))}</b><br><small>Inst. Princ: ${escapeHTML(est.instrumento_principal) || 'N/A'} | Inst. 2do: ${escapeHTML(est.instrumento_segundo) || 'Ninguno'}</small></td>
                 `;
 
                 rubros.forEach(r => {
@@ -3207,7 +3290,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
             estudiantes.forEach(est => {
                 const notasEst = notasPorEstudiante.get(String(est.cedula)) || [];
-                html += `<tr><td><b>${escapeHTML(nombreParaMostrar(est))}</b></td><td>${escapeHTML(est.cedula)}</td><td><small>Acad: ${escapeHTML(est.docente_academico) || 'N/A'}<br>Solfeo: ${escapeHTML(est.docente_solfeo) || 'N/A'}<br>Percusión: ${escapeHTML(est.docente_percursion) || 'N/A'}<br>Inst: ${escapeHTML(est.instrumento_principal) || 'N/A'}</small></td>`;
+                html += `<tr><td><b>${escapeHTML(nombreEstudianteParaMostrar(est))}</b></td><td>${escapeHTML(est.cedula)}</td><td><small>Acad: ${escapeHTML(est.docente_academico) || 'N/A'}<br>Solfeo: ${escapeHTML(est.docente_solfeo) || 'N/A'}<br>Percusión: ${escapeHTML(est.docente_percursion) || 'N/A'}<br>Inst: ${escapeHTML(est.instrumento_principal) || 'N/A'}</small></td>`;
 
                 listaMaterias.forEach(mat => {
                     const r1 = resolverNota(notasEst, mat, 'Primer Periodo', anio);
@@ -3245,7 +3328,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             data.forEach(est => {
                 const opt = document.createElement('option');
                 opt.value = est.cedula;
-                opt.textContent = `${nombreParaMostrar(est)} (Cédula: ${est.cedula})`;
+                opt.textContent = `${nombreEstudianteParaMostrar(est)} (Cédula: ${est.cedula})`;
                 opt.dataset.estudiante = JSON.stringify(est);
                 selectEstudiantes.appendChild(opt);
             });
@@ -3661,7 +3744,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 const materias = materiasUnicasConNota(notasEst, est);
 
                 if (materias.length === 0) {
-                    html += `<tr><td>${escapeHTML(est.cedula)}</td><td><b>${escapeHTML(nombreParaMostrar(est))}</b><br><small>Acad: ${escapeHTML(est.docente_academico)}</small></td><td>${escapeHTML(est.nivel)}</td><td colspan="5" style="color: #94a3b8; text-align: center;">Sin notas registradas todavía</td></tr>`;
+                    html += `<tr><td>${escapeHTML(est.cedula)}</td><td><b>${escapeHTML(nombreEstudianteParaMostrar(est))}</b><br><small>Acad: ${escapeHTML(est.docente_academico)}</small></td><td>${escapeHTML(est.nivel)}</td><td colspan="5" style="color: #94a3b8; text-align: center;">Sin notas registradas todavía</td></tr>`;
                 } else {
                     materias.forEach((mat, idx) => {
                         const resP1 = resolverNota(notasEst, mat, 'Primer Periodo', anioLectivoActivo);
@@ -3684,7 +3767,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
                         html += `
                             <tr>
-                                ${idx === 0 ? `<td rowspan="${materias.length}">${escapeHTML(est.cedula)}</td><td rowspan="${materias.length}"><b>${escapeHTML(nombreParaMostrar(est))}</b><br><small>Acad: ${escapeHTML(est.docente_academico) || 'N/A'}<br>Solfeo: ${escapeHTML(est.docente_solfeo) || 'N/A'}<br>Percusión: ${escapeHTML(est.docente_percursion) || 'N/A'}<br>Inst. Princ: ${escapeHTML(est.instrumento_principal) || 'N/A'}</small></td><td rowspan="${materias.length}">${escapeHTML(est.nivel)}</td>` : ''}
+                                ${idx === 0 ? `<td rowspan="${materias.length}">${escapeHTML(est.cedula)}</td><td rowspan="${materias.length}"><b>${escapeHTML(nombreEstudianteParaMostrar(est))}</b><br><small>Acad: ${escapeHTML(est.docente_academico) || 'N/A'}<br>Solfeo: ${escapeHTML(est.docente_solfeo) || 'N/A'}<br>Percusión: ${escapeHTML(est.docente_percursion) || 'N/A'}<br>Inst. Princ: ${escapeHTML(est.instrumento_principal) || 'N/A'}</small></td><td rowspan="${materias.length}">${escapeHTML(est.nivel)}</td>` : ''}
                                 <td>${escapeHTML(nombreLimpioMateria(mat))}</td>
                                 <td>${p1Val !== null ? p1Val : '-'}</td>
                                 <td>${p2Val !== null ? p2Val : '-'}</td>
@@ -3859,7 +3942,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                     <tbody>
             `;
             data.forEach(r => {
-                html += `<tr><td>${escapeHTML(r.cedula_estudiante)}</td><td style="text-align:left;">${escapeHTML(nombreParaMostrar(r))}</td><td>${escapeHTML(r.nivel_origen)}</td><td>${escapeHTML(r.nivel_destino)}</td><td>${escapeHTML(r.estado)}</td></tr>`;
+                html += `<tr><td>${escapeHTML(r.cedula_estudiante)}</td><td style="text-align:left;">${escapeHTML(nombreEstudianteParaMostrar(r))}</td><td>${escapeHTML(r.nivel_origen)}</td><td>${escapeHTML(r.nivel_destino)}</td><td>${escapeHTML(r.estado)}</td></tr>`;
             });
             html += '</tbody></table><button type="button" class="action-btn" style="margin-top:10px;" onclick="imprimirConNombre(\'Historial_Promocion_' + anioConsulta + '\')">Imprimir esta lista</button>';
             contenedor.innerHTML = html;
@@ -3910,7 +3993,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             data.forEach(est => {
                 html += `
                     <tr>
-                        <td style="text-align: left;"><b>${escapeHTML(nombreParaMostrar(est))}</b></td>
+                        <td style="text-align: left;"><b>${escapeHTML(nombreEstudianteParaMostrar(est))}</b></td>
                         <td>${escapeHTML(est.cedula)}</td>
                         <td style="text-align: left;">${escapeHTML(est.encargado1_nombre) || 'N/A'}</td>
                         <td>${escapeHTML(est.encargado1_cel) || 'N/A'}</td>
@@ -3972,7 +4055,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                     <tr>
                         <td>${index + 1}</td>
                         <td style="text-align: center;">${escapeHTML(est.cedula)}</td>
-                        <td style="text-align: left;"><b>${escapeHTML(nombreParaMostrar(est))}</b></td>
+                        <td style="text-align: left;"><b>${escapeHTML(nombreEstudianteParaMostrar(est))}</b></td>
                         ${seleccion.includes('Ciclo') ? `<td>${escapeHTML(est.nivel)}</td>` : ''}
                     </tr>
                 `;
@@ -4040,7 +4123,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 const fila = [
                     index + 1,
                     csvCelda(est.cedula),
-                    csvCelda(nombreParaMostrar(est)),
+                    csvCelda(nombreEstudianteParaMostrar(est)),
                     csvCelda(est.nivel)
                 ].join(',');
                 csvContent += fila + '\n';
@@ -4111,7 +4194,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             data.forEach(est => {
                 filas += `
                     <tr>
-                        <td style="text-align: left;"><b>${escapeHTML(nombreParaMostrar(est))}</b></td>
+                        <td style="text-align: left;"><b>${escapeHTML(nombreEstudianteParaMostrar(est))}</b></td>
                         <td>${escapeHTML(est.nivel)}</td>
                         <td><input type="checkbox" style="width: 18px; height: 18px; cursor: pointer;" ${est.matricula_pagada ? 'checked' : ''} onchange="guardarEstadoPagoAnual(this, '${escapeHTML(est.cedula)}', 'matricula_pagada')"></td>
                         <td><input type="checkbox" style="width: 18px; height: 18px; cursor: pointer;" ${est.materiales_sem1_pagado ? 'checked' : ''} onchange="guardarEstadoPagoAnual(this, '${escapeHTML(est.cedula)}', 'materiales_sem1_pagado')"></td>
@@ -4185,7 +4268,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
             let filas = '';
             estudiantes.forEach(est => {
-                filas += `<tr><td style="text-align: left;"><b>${escapeHTML(nombreParaMostrar(est))}</b></td><td>${escapeHTML(est.nivel)}</td>`;
+                filas += `<tr><td style="text-align: left;"><b>${escapeHTML(nombreEstudianteParaMostrar(est))}</b></td><td>${escapeHTML(est.nivel)}</td>`;
                 MESES_FINANCIERO.forEach(m => {
                     const periodoMes = `${anio}-${m.num}`;
                     const registro = pagos ? pagos.find(p => p.cedula_estudiante === est.cedula && p.periodo_mes === periodoMes) : null;
@@ -4276,7 +4359,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             `;
 
             const filasMorosos = morosos.length > 0
-                ? morosos.map(e => `<tr><td style="text-align: left;">${escapeHTML(nombreParaMostrar(e))}</td><td>${escapeHTML(e.nivel)}</td></tr>`).join('')
+                ? morosos.map(e => `<tr><td style="text-align: left;">${escapeHTML(nombreEstudianteParaMostrar(e))}</td><td>${escapeHTML(e.nivel)}</td></tr>`).join('')
                 : `<tr><td colspan="2" style="color: #166534;">¡Todos al día este mes!</td></tr>`;
 
             contenedor.innerHTML = `
@@ -4317,7 +4400,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             data.forEach(est => {
                 const opt = document.createElement('option');
                 opt.value = est.cedula;
-                opt.textContent = `${nombreParaMostrar(est)} (Cédula: ${est.cedula})`;
+                opt.textContent = `${nombreEstudianteParaMostrar(est)} (Cédula: ${est.cedula})`;
                 opt.dataset.estudiante = JSON.stringify(est);
                 selectEstudiantes.appendChild(opt);
             });
@@ -4975,7 +5058,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
 
                     filasHtml += `
                         <tr${alertas.length ? ' style="background: #fffdf5;"' : ''}>
-                            <td style="text-align: left; white-space: normal; min-width: 150px;"><b>${escapeHTML(nombreParaMostrar(est))}</b><br><small>${escapeHTML(est.nivel)}</small></td>
+                            <td style="text-align: left; white-space: normal; min-width: 150px;"><b>${escapeHTML(nombreEstudianteParaMostrar(est))}</b><br><small>${escapeHTML(est.nivel)}</small></td>
                             <td style="white-space: normal;">${escapeHTML(nombre)}</td>
                             <td style="white-space: normal; min-width: 120px;">${docente ? escapeHTML(docente) : '<span style="color: #b45309;">⚠ Sin docente</span>'}</td>
                             <td style="text-align: left; white-space: normal; min-width: 230px;">${c1.html}</td>
