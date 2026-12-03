@@ -33,7 +33,7 @@ function escapeHTML(texto) {
 // tildes, por eso el orden SIEMPRE se aplica aquí en el navegador.
 // ============================================================
 // ---- MARCA DE VERSIÓN: permite comprobar que el navegador cargó ESTE archivo ----
-const VERSION_APP_LOGIC = '2026-12-03c acta simple por nivel + Word del informe en 2 hojas';
+const VERSION_APP_LOGIC = '2026-12-03d acta por nivel en dos columnas + Word del informe en 2 hojas';
 console.log('%c[app-logic] versión ' + VERSION_APP_LOGIC, 'color:#166534;font-weight:bold');
 (function mostrarMarcaVersion() {
     const pintar = () => {
@@ -687,13 +687,15 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                     copia.querySelectorAll('table').forEach(t => { t.setAttribute('width', '100%'); });
                 }
                 const estilosWord = esActaNivel ? `
-                @page WordSection1 { size: 21cm 29.7cm; margin: 1.5cm; }
+                @page WordSection1 { size: 21cm 29.7cm; margin: 1cm; }
                 div.WordSection1 { page: WordSection1; }
                 body { font-family: 'Century Gothic', 'Segoe UI', sans-serif; font-size: 8pt; color: #1e293b; margin: 0; }
                 p { margin: 0; }
                 table.acta-tabla { border-collapse: collapse; width: 100%; }
-                table.acta-tabla th, table.acta-tabla td { border: 1px solid #94a3b8; padding: 3px 5px; text-align: center; font-size: 9pt; }
-                table.acta-tabla th { background-color: #1e293b; color: #ffffff; }
+                table.acta-tabla th, table.acta-tabla td { border: 1px solid #94a3b8; padding: 1px 3px; text-align: center; font-size: 7pt; }
+                table.acta-tabla th { background-color: #f1f5f9; color: #1e293b; }
+                table.acta-columnas td { border: none; }
+                tr.acta-par { page-break-inside: avoid; }
                 .acta-reprobada { color: #b91c1c; font-weight: bold; }
             ` : esInformeHogar ? `
                 @page WordSection1 { size: 21cm 29.7cm; margin: 1cm 1cm 1cm 1cm; mso-header-margin: 0.5cm; mso-footer-margin: 0.5cm; }
@@ -5148,9 +5150,11 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 st.id = 'estilos-acta-nivel';
                 st.textContent = `
                     #plantilla-acta-nivel { font-family: 'Century Gothic', 'Segoe UI', sans-serif; font-size: 11px; background: #fff; border: 2px solid #1e293b; border-radius: 8px; padding: 20px; margin-top: 15px; box-sizing: border-box; }
-                    #plantilla-acta-nivel table.acta-tabla { width: 100%; border-collapse: collapse; display: table; font-size: 10px; }
-                    #plantilla-acta-nivel table.acta-tabla th, #plantilla-acta-nivel table.acta-tabla td { border: 1px solid #94a3b8; padding: 3px 4px; text-align: center; white-space: normal; }
-                    #plantilla-acta-nivel table.acta-tabla th { background: #1e293b; color: #fff; font-size: 9px; }
+                    #plantilla-acta-nivel table.acta-tabla, #plantilla-acta-nivel table.acta-columnas { width: 100%; border-collapse: collapse; display: table; font-size: 9px; }
+                    #plantilla-acta-nivel table.acta-columnas > tbody > tr > td, #plantilla-acta-nivel table.acta-columnas > tr > td { border: none !important; padding: 0 3px 6px 3px; white-space: normal; }
+                    #plantilla-acta-nivel tr.acta-par { page-break-inside: avoid; break-inside: avoid; }
+                    #plantilla-acta-nivel table.acta-tabla th, #plantilla-acta-nivel table.acta-tabla td { border: 1px solid #94a3b8; padding: 1px 3px; text-align: center; white-space: normal; line-height: 1.2; }
+                    #plantilla-acta-nivel table.acta-tabla th { background: #f1f5f9; color: #1e293b; font-size: 8px; }
                     #plantilla-acta-nivel .acta-reprobada { color: #b91c1c; font-weight: bold; }
                     @media print {
                         body.imprimiendo-acta * { visibility: hidden !important; }
@@ -5194,21 +5198,52 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
             if (errNotas) { contenedor.innerHTML = '<p style="color: red;">Error al cargar las notas: ' + escapeHTML(errNotas.message) + '</p>'; return; }
             const notasPorEstudiante = agruparNotasPorEstudiante(notas || []);
 
-            // Acta simple: por estudiante, el promedio general de cada período
-            // (promedio de todas sus asignaturas con nota en ese período).
-            const promedioPeriodo = (notasEst, periodoNombre) => {
-                const valores = materiasUnicasConNota(notasEst, null).map(m => {
-                    const r = resolverNota(notasEst, m, periodoNombre, anio);
-                    return promedioNumerico(r && !r.otroAnio ? r.fila : null);
-                }).filter(v => v !== null);
-                return valores.length ? Number((valores.reduce((x, y) => x + y, 0) / valores.length).toFixed(2)) : null;
-            };
-            const celda = (v) => v === null ? '<td>—</td>' : `<td${v < 65 ? ' class="acta-reprobada"' : ''}><b>${v}</b></td>`;
-            let filas = '';
-            estudiantes.forEach((est, idx) => {
+            // Acta por nivel: un recuadro compacto por estudiante (cédula y nombre;
+            // académicas arriba y artísticas abajo, con I Periodo, II Periodo y Anual),
+            // acomodados en DOS COLUMNAS para que quepan más estudiantes por hoja.
+            const ORDEN_ACADEMICAS = ['Español', 'Matemáticas', 'Ciencias', 'Estudios Sociales', 'Inglés', 'Conducta'];
+            const NOMBRE_CORTO = { 'Artes Plásticas': 'Arte', 'Edufi': 'Educación Física', 'Taller de Percusión': 'Percusión', 'Estudios Sociales': 'Estudios Sociales' };
+            const fmt = (v) => v === null ? '—' : (v < 65 ? `<span class="acta-reprobada">${v}</span>` : String(v));
+            const bloqueEstudiante = (est) => {
                 const notasEst = notasPorEstudiante.get(String(est.cedula)) || [];
-                filas += `<tr><td>${idx + 1}</td><td>${escapeHTML(est.cedula)}</td><td style="text-align:left;"><b>${escapeHTML(nombreEstudianteParaMostrar(est))}</b></td>${celda(promedioPeriodo(notasEst, 'Primer Periodo'))}${celda(promedioPeriodo(notasEst, 'Segundo Periodo'))}</tr>`;
-            });
+                const materias = materiasUnicasConNota(notasEst, est);
+                const porClave = {};
+                materias.forEach(m => { porClave[claveMateria(m)] = m; });
+                const academicas = ORDEN_ACADEMICAS.filter(n => porClave[claveMateria(n)]).map(n => porClave[claveMateria(n)]);
+                let ordenArt = ['Artes Plásticas', 'Danza'];
+                if (est.instrumento_principal) ordenArt.push(est.instrumento_principal);
+                ordenArt.push('Solfeo', 'Edufi', 'Taller de Percusión');
+                if (est.instrumento_segundo && est.instrumento_segundo !== 'Ninguno') ordenArt.push(est.instrumento_segundo);
+                const artisticas = ordenArt.filter(n => porClave[claveMateria(n)]).map(n => porClave[claveMateria(n)]);
+                // Cualquier otra asignatura con nota que no esté en las listas va al final.
+                materias.forEach(m => { if (!academicas.includes(m) && !artisticas.includes(m)) artisticas.push(m); });
+
+                const fila = (m) => {
+                    const r1 = resolverNota(notasEst, m, 'Primer Periodo', anio);
+                    const r2 = resolverNota(notasEst, m, 'Segundo Periodo', anio);
+                    const v1 = promedioNumerico(r1 && !r1.otroAnio ? r1.fila : null);
+                    const v2 = promedioNumerico(r2 && !r2.otroAnio ? r2.fila : null);
+                    const va = (v1 !== null && v2 !== null) ? Number((v1 * 0.5 + v2 * 0.5).toFixed(2)) : null;
+                    const nom = nombreLimpioMateria(m);
+                    return `<tr><td style="text-align:left;">${escapeHTML(NOMBRE_CORTO[nom] || nom)}</td><td>${fmt(v1)}</td><td>${fmt(v2)}</td><td><b>${fmt(va)}</b></td></tr>`;
+                };
+                const sub = (t) => `<tr><td colspan="4" style="background:#e0f2fe; color:#0c4a6e; font-weight:bold; text-align:left; font-size:8px; text-transform:uppercase;">${t}</td></tr>`;
+                let cuerpo = '';
+                if (academicas.length) cuerpo += sub('Académicas') + academicas.map(fila).join('');
+                if (artisticas.length) cuerpo += sub('Artísticas') + artisticas.map(fila).join('');
+                if (!cuerpo) cuerpo = '<tr><td colspan="4" style="color:#94a3b8;">Sin calificaciones registradas</td></tr>';
+                return `<table class="acta-tabla acta-bloque">
+                    <tr><td colspan="4" style="background:#1e293b; color:#fff; text-align:left; font-size:9px;"><b>${escapeHTML(nombreEstudianteParaMostrar(est))}</b> &nbsp;·&nbsp; Céd. ${escapeHTML(est.cedula)}</td></tr>
+                    <tr><th style="text-align:left;">Asignatura</th><th style="width:16%;">I P.</th><th style="width:16%;">II P.</th><th style="width:16%;">Anual</th></tr>
+                    ${cuerpo}
+                </table>`;
+            };
+            let filas = '';
+            for (let i = 0; i < estudiantes.length; i += 2) {
+                const izq = bloqueEstudiante(estudiantes[i]);
+                const der = estudiantes[i + 1] ? bloqueEstudiante(estudiantes[i + 1]) : '';
+                filas += `<tr class="acta-par"><td style="width:50%; vertical-align:top; padding:0 4px 6px 0; border:none;">${izq}</td><td style="width:50%; vertical-align:top; padding:0 0 6px 4px; border:none;">${der}</td></tr>`;
+            }
 
             // Docente guía: el docente académico que más se repite en el grupo.
             const conteo = {};
@@ -5232,11 +5267,8 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                         <p style="margin:0; font-size:14px; font-weight:bold; text-transform:uppercase; color:#000;">Acta de Calificaciones — ${escapeHTML(nivel)} — Año Lectivo ${anio}</p>
                         <p style="margin:2px 0 0 0; font-size:11px; font-weight:bold; text-transform:uppercase; color:#000;">Dirección Regional de Heredia - Circuito Escolar 04 · Centro Educativo Shkénuk</p>
                     </div>
-                    <table class="acta-tabla">
-                        <thead><tr><th style="width:5%;">N.º</th><th style="width:15%;">Cédula</th><th>Apellidos y nombre</th><th style="width:15%;">I Periodo</th><th style="width:15%;">II Periodo</th></tr></thead>
-                        <tbody>${filas}</tbody>
-                    </table>
-                    <p style="margin:8px 0 0 0; font-size:10px;"><b>Matrícula:</b> ${estudiantes.length} &nbsp;·&nbsp; Promedio general de las asignaturas en cada período. &nbsp; — = sin nota registrada.</p>
+                    <table class="acta-columnas" width="100%" style="width:100%; border-collapse:collapse;">${filas}</table>
+                    <p style="margin:8px 0 0 0; font-size:10px;"><b>Matrícula:</b> ${estudiantes.length} &nbsp;·&nbsp; Anual = 50% I Periodo + 50% II Periodo. Nota mínima 65 (en rojo, menor). &nbsp; — = sin nota registrada.</p>
                     <table style="width:100%; border-collapse:collapse; margin-top:20px;"><tr>
                         ${firma('Docente guía', docenteGuia)}${firma('Dirección', '')}${firma('Sello', '')}
                     </tr></table>
@@ -5256,7 +5288,7 @@ function calcularMateriasDeDocente(nombreDocente, estudiantes) {
                 image: { type: 'jpeg', quality: 0.98 },
                 html2canvas: { scale: 2, useCORS: true },
                 jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-                pagebreak: { mode: ['css', 'legacy'] }
+                pagebreak: { mode: ['css', 'legacy'], avoid: 'tr.acta-par' }
             }).save().then(() => { msg.innerText = 'PDF descargado: ' + nombreArchivo + '.pdf'; })
               .catch(err => { msg.innerText = 'No se pudo generar el PDF: ' + (err && err.message ? err.message : err); });
         }
